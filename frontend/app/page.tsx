@@ -29,6 +29,20 @@ function Bars({ rows, limits }: { rows: { k: string; total: number; n: number }[
   })}{!rows.length && <small>Nothing here yet. Tap Add to record an entry.</small>}</>;
 }
 
+function TabIcon({ name }: { name: "Home" | "History" | "Add" | "Analyze" | "Budgets" }) {
+  const paths = {
+    Home: ["M3 10.5 12 3l9 7.5", "M5.5 9.5V21h13V9.5", "M9.5 21v-7h5v7"],
+    History: ["M3 12a9 9 0 1 0 2.64-6.36", "M3 4v5h5", "M12 7v5l3 2"],
+    Add: ["M12 5v14", "M5 12h14"],
+    Analyze: ["M3 3v18h18", "m7 14 4-4 3 3 6-7"],
+    Budgets: ["M4 7h16v14H4z", "M4 11h16", "M8 7V5h8v2", "M8 16h3"],
+  }[name];
+
+  return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {paths.map(d => <path key={d} d={d} />)}
+  </svg>;
+}
+
 export default function App() {
   const [key, setKey] = useState("");
   const [data, setData] = useState<Data>({ tx: [], budgets: [] });
@@ -115,15 +129,28 @@ export default function App() {
           <button onClick={csv}>Export CSV</button></div>
         <div className="card"><h2>{inr(sum(picked))} across {picked.length} entries</h2>
           <p><small>Average {inr(sum(picked) / (picked.length || 1))}, largest {inr(Math.max(0, ...picked.map(t => Number(t.amount))))}</small></p><br /><Bars rows={rows} /></div></>}
-      {tab === "Budgets" && <div className="card">{CATS.map(c => <label className="row item" key={c}>{c}
-        <input type="number" inputMode="decimal" min="0" placeholder="No limit" key={limits[c]} defaultValue={limits[c]} onBlur={e => {
-          const amount = Number(e.target.value);
-          if (amount !== (limits[c] || 0)) mutate({ ...data, budgets: [...data.budgets.filter(b => b.category !== c), ...(amount ? [{ category: c, amount }] : [])] }, "/budgets", "PUT", { category: c, amount });
-        }} /></label>)}</div>}
+      {tab === "Budgets" && <section className="card budget-card">
+        <div className="budget-intro"><h2>Monthly budgets</h2><p>Set a spending limit for each category. Changes save when you leave a field.</p></div>
+        <div className="budget-list">{CATS.map(c => <label className="budget-row" key={c}>
+          <span className="budget-category">{c}<small>Monthly limit</small></span>
+          <span className="budget-input"><span aria-hidden="true">₹</span><input aria-label={`${c} monthly budget`} type="number" inputMode="decimal" min="0" placeholder="No limit" key={limits[c]} defaultValue={limits[c] || ""} onBlur={e => {
+            const amount = Number(e.target.value);
+            if (amount !== (limits[c] || 0)) mutate({ ...data, budgets: [...data.budgets.filter(b => b.category !== c), ...(amount ? [{ category: c, amount }] : [])] }, "/budgets", "PUT", { category: c, amount });
+          }} /></span>
+        </label>)}</div>
+      </section>}
     </main>
-    <nav>{["Home", "History"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}
-      <button className="primary" onClick={() => setEdit(blank())}>Add</button>
-      {["Analyze", "Budgets"].map(t => <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>{t}</button>)}</nav>
+    <nav aria-label="Main navigation">
+      {(["Home", "History"] as const).map(t => <button type="button" key={t} className={tab === t ? "on" : ""} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
+        <TabIcon name={t} /><span className="nav-label">{t}</span>
+      </button>)}
+      <button type="button" className="add-tab" aria-label="Add transaction" onClick={() => setEdit(blank())}>
+        <span className="add-tab-icon"><TabIcon name="Add" /></span><span className="nav-label">Add</span>
+      </button>
+      {(["Analyze", "Budgets"] as const).map(t => <button type="button" key={t} className={tab === t ? "on" : ""} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
+        <TabIcon name={t} /><span className="nav-label">{t}</span>
+      </button>)}
+    </nav>
     {edit && <div className="shade" onClick={() => setEdit(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={e => {
       e.preventDefault();
       mutate({ ...data, tx: [edit, ...data.tx.filter(t => t.id !== edit.id)].sort((a, b) => b.date.localeCompare(a.date)) }, "/tx", "PUT", edit);
