@@ -1,6 +1,6 @@
 # Ledger
 
-1. Supabase: create a project, run `supabase.sql` in the SQL editor.
+1. Supabase: create a project, run `supabase.sql` in the SQL editor. Re-run it after app updates to add new schema objects; the script is safe to run again.
 2. Local: in `backend`, copy `.env.example` to `.env` and fill it, then `npm i && npm run dev`.
    In `frontend`, copy `.env.example` to `.env.local`, then `npm i && npm run dev`.
 3. Render (Web Service): root `backend`, build `npm i --include=dev && npm run build`, start `npm start`.
@@ -10,5 +10,7 @@
 6. UptimeRobot: HTTP monitor on `<render-url>/health`, every 5 minutes.
 7. Install: Android Chrome > menu > Install app. iPhone Safari > Share > Add to Home Screen.
    PC Chrome > install icon in the address bar.
+
+Home includes a rolling 7-day recap and budget pacing. Plan contains budgets, savings goals with logged contributions, and recurring bills. Marking a bill paid records an expense and advances its next due date; no payments are automatic.
 
 Never put the Supabase service key in the frontend.

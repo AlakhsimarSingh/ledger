@@ -2,12 +2,19 @@
 import { useEffect, useState } from "react";
 
 type Tx = { id: string; type: "expense" | "income"; amount: number; category: string; description: string; date: string; method: string };
-type Data = { tx: Tx[]; budgets: { category: string; amount: number }[] };
+type Goal = { id: string; name: string; target_amount: number; target_date: string | null; saved_amount: number };
+type Bill = { id: string; name: string; amount: number; category: string; method: string; frequency: "weekly" | "monthly" | "yearly"; next_due: string };
+type Data = { tx: Tx[]; budgets: { category: string; amount: number }[]; goals: Goal[]; bills: Bill[] };
+type GoalDraft = { id?: string; isNew?: boolean; name: string; target_amount: number; target_date: string };
+type BillDraft = { id?: string; isNew?: boolean; name: string; amount: number; category: string; method: string; frequency: Bill["frequency"]; next_due: string };
 const API = process.env.NEXT_PUBLIC_API_URL;
 const CATS = ["Food", "Groceries", "Transport", "Rent", "Bills", "Shopping", "Health", "Fun", "Travel", "Investment", "Salary", "Freelance", "Other"];
 const COLORS = ["#7c8cff", "#4fd6a8", "#ff7a90", "#ffc466", "#66d0ff", "#c58bff", "#ff9e66", "#a4e063"];
 const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 const today = () => new Date().toLocaleDateString("en-CA");
+const dateOffset = (days: number) => { const date = new Date(); date.setDate(date.getDate() + days); return date.toLocaleDateString("en-CA"); };
+const daysUntil = (date: string) => Math.round((Date.parse(`${date}T00:00:00`) - Date.parse(`${today()}T00:00:00`)) / 86400000);
+const displayDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const sum = (a: Tx[]) => a.reduce((s, t) => s + Number(t.amount), 0);
 const group = (a: Tx[], key: (t: Tx) => string) => {
   const m: Record<string, Tx[]> = {};
@@ -45,10 +52,16 @@ function TabIcon({ name }: { name: "Home" | "History" | "Add" | "Analyze" | "Bud
 
 export default function App() {
   const [key, setKey] = useState("");
-  const [data, setData] = useState<Data>({ tx: [], budgets: [] });
+  const [data, setData] = useState<Data>({ tx: [], budgets: [], goals: [], bills: [] });
   const [tab, setTab] = useState("Home");
+  const [planView, setPlanView] = useState<"Budgets" | "Goals" | "Bills">("Budgets");
   const [month, setMonth] = useState("");
   const [edit, setEdit] = useState<Tx | null>(null);
+  const [goalDraft, setGoalDraft] = useState<GoalDraft | null>(null);
+  const [contributionGoal, setContributionGoal] = useState<Goal | null>(null);
+  const [contributionId, setContributionId] = useState("");
+  const [billDraft, setBillDraft] = useState<BillDraft | null>(null);
+  const [payBill, setPayBill] = useState<Bill | null>(null);
   const [msg, setMsg] = useState("");
   const [q, setQ] = useState("");
   const [f, setF] = useState({ from: "", to: "", type: "expense", cat: "", by: "Category" });
@@ -59,16 +72,28 @@ export default function App() {
     return r.json();
   };
   const load = async (k = key) => {
-    try { const d = await call("/data", "GET", undefined, k); setData(d); localStorage.setItem("data", JSON.stringify(d)); setMsg(""); }
-    catch (e: any) { setMsg(`Couldn’t sync: ${e.message}`); if (e.message === "Wrong key") setKey(""); }
+    try {
+      const d = await call("/data", "GET", undefined, k);
+      const loaded = { ...d, goals: d.goals || [], bills: d.bills || [] };
+      setData(loaded); localStorage.setItem("data", JSON.stringify(loaded)); setMsg("");
+      return true;
+    } catch (e: any) { setMsg(`Couldn’t sync: ${e.message}`); if (e.message === "Wrong key") setKey(""); return false; }
   };
   useEffect(() => {
     setMonth(today().slice(0, 7));
     const k = localStorage.getItem("key") || "";
     const c = localStorage.getItem("data");
-    if (c) setData(JSON.parse(c)); // show cached data instantly
+    if (c) setData({ goals: [], bills: [], ...JSON.parse(c) }); // show cached data instantly
     if (k) { setKey(k); load(k); }
   }, []);
+  const saveResource = async (path: string, method: string, body?: unknown) => {
+    try {
+      await call(path, method, body);
+      const synced = await load();
+      if (!synced) setMsg("Saved, but couldn’t refresh from the server. Try reloading.");
+      return true;
+    } catch (e: any) { setMsg(`Not saved: ${e.message}`); return false; }
+  };
   // Optimistic: update the screen first, then sync.
   const mutate = async (next: Data, path: string, method: string, body?: unknown) => {
     setData(next); localStorage.setItem("data", JSON.stringify(next));
@@ -90,6 +115,16 @@ export default function App() {
   let acc = 0;
   const donut = cats.map((c, i) => `${COLORS[i % 8]} ${acc / out * 360}deg ${(acc += c.total) / out * 360}deg`).join();
   const limits = Object.fromEntries(data.budgets.map(b => [b.category, Number(b.amount)]));
+  const weeklyStart = dateOffset(-6), previousStart = dateOffset(-13), previousEnd = dateOffset(-7);
+  const thisWeekTx = data.tx.filter(t => t.type === "expense" && t.date >= weeklyStart && t.date <= today());
+  const previousWeekTx = data.tx.filter(t => t.type === "expense" && t.date >= previousStart && t.date <= previousEnd);
+  const thisWeekSpend = sum(thisWeekTx), previousWeekSpend = sum(previousWeekTx);
+  const weeklyCategories = group(thisWeekTx, t => t.category).sort((a, b) => b.total - a.total);
+  const budgetPace = data.budgets.map(b => {
+    const categorySpend = sum(spent.filter(t => t.category === b.category));
+    const projected = categorySpend / Math.max(1, elapsed) * days;
+    return { category: b.category, limit: Number(b.amount), spent: categorySpend, projected };
+  }).sort((a, b) => b.spent / b.limit - a.spent / a.limit);
   const trend = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(y, m - 6 + i, 1)).toISOString().slice(0, 7))
     .map(k => ({ k, total: sum(data.tx.filter(t => t.type === "expense" && t.date.startsWith(k))), n: data.tx.filter(t => t.type === "expense" && t.date.startsWith(k)).length }));
   const found = data.tx.filter(t => (q ? true : t.date.startsWith(month)) && `${t.description} ${t.category} ${t.method} ${t.amount}`.toLowerCase().includes(q.toLowerCase()));
@@ -106,9 +141,29 @@ export default function App() {
 
   return <>
     <main key={tab}>
-      <div className="row"><h2>{tab}</h2><input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} /></div>
+      <div className="row"><h2>{tab === "Budgets" ? "Plan" : tab}</h2>{tab !== "Budgets" && <input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} />}</div>
       {msg && <div className="card" role="alert">{msg}</div>}
       {tab === "Home" && <>
+        <section className="card recap-card">
+          <div className="recap-heading"><div><h2>Weekly recap</h2><small>Last 7 days</small></div><strong>{inr(thisWeekSpend)}</strong></div>
+          <p>{thisWeekSpend === 0 ? "A fresh week. Add entries to see how your spending is going." :
+            previousWeekSpend === 0 ? `Your top category was ${weeklyCategories[0]?.k || "spending"}. Keep building your picture, one entry at a time.` :
+              thisWeekSpend < previousWeekSpend ? `You spent ${inr(previousWeekSpend - thisWeekSpend)} less than the previous 7 days.` :
+                thisWeekSpend > previousWeekSpend ? `Spending was ${inr(thisWeekSpend - previousWeekSpend)} higher than the previous 7 days.` : "Your spending matched the previous 7 days."}</p>
+          {weeklyCategories[0] && <small>Top category: {weeklyCategories[0].k} · {inr(weeklyCategories[0].total)}</small>}
+        </section>
+        <section className="card pace-card">
+          <div className="section-heading"><div><h2>Budget pace</h2><small>{month}</small></div></div>
+          {budgetPace.length ? budgetPace.map(b => {
+            const overLimit = b.spent > b.limit;
+            const overPace = b.projected > b.limit;
+            return <div className="pace-item" key={b.category}>
+              <div className="pace-label"><span>{b.category}</span><span>{inr(b.spent)} <small>of {inr(b.limit)}</small></span></div>
+              <div className="track pace-track"><i style={{ width: `${Math.min(100, b.spent / b.limit * 100)}%`, background: overPace ? "var(--bad)" : "var(--good)" }} /></div>
+              <small>{overLimit ? `Over limit by ${inr(b.spent - b.limit)}` : overPace ? `At this pace, may exceed by ${inr(b.projected - b.limit)}` : `${inr(b.limit - b.spent)} left · projected within limit`}</small>
+            </div>;
+          }) : <small>Set a category limit in Plan to see your spending pace.</small>}
+        </section>
         <div><small>Spent this month</small><h1>{inr(out)}</h1><small>Income {inr(inc)}. Net {inr(inc - out)}. Savings rate {inc ? Math.round((inc - out) / inc * 100) : 0}%.</small></div>
         <div className="cols">
           <div className="card"><h2>Where it went</h2>{out > 0 && <div className="donut" style={{ background: `conic-gradient(${donut})` }} />}<Bars rows={cats} limits={limits} /></div>
@@ -129,16 +184,60 @@ export default function App() {
           <button onClick={csv}>Export CSV</button></div>
         <div className="card"><h2>{inr(sum(picked))} across {picked.length} entries</h2>
           <p><small>Average {inr(sum(picked) / (picked.length || 1))}, largest {inr(Math.max(0, ...picked.map(t => Number(t.amount))))}</small></p><br /><Bars rows={rows} /></div></>}
-      {tab === "Budgets" && <section className="card budget-card">
-        <div className="budget-intro"><h2>Monthly budgets</h2><p>Set a spending limit for each category. Changes save when you leave a field.</p></div>
-        <div className="budget-list">{CATS.map(c => <label className="budget-row" key={c}>
-          <span className="budget-category">{c}<small>Monthly limit</small></span>
-          <span className="budget-input"><span aria-hidden="true">₹</span><input aria-label={`${c} monthly budget`} type="number" inputMode="decimal" min="0" placeholder="No limit" key={limits[c]} defaultValue={limits[c] || ""} onBlur={e => {
-            const amount = Number(e.target.value);
-            if (amount !== (limits[c] || 0)) mutate({ ...data, budgets: [...data.budgets.filter(b => b.category !== c), ...(amount ? [{ category: c, amount }] : [])] }, "/budgets", "PUT", { category: c, amount });
-          }} /></span>
-        </label>)}</div>
-      </section>}
+      {tab === "Budgets" && <>
+        <div className="plan-segments" role="tablist" aria-label="Plan sections">
+          {(["Budgets", "Goals", "Bills"] as const).map(section => <button type="button" role="tab" aria-selected={planView === section} className={planView === section ? "selected" : ""} key={section} onClick={() => setPlanView(section)}>{section}</button>)}
+        </div>
+        {planView === "Budgets" && <section className="card budget-card">
+          <div className="budget-intro"><h2>Monthly budgets</h2><p>Set a spending limit for each category. Changes save when you leave a field.</p></div>
+          <div className="budget-list">{CATS.map(c => <label className="budget-row" key={c}>
+            <span className="budget-category">{c}<small>Monthly limit</small></span>
+            <span className="budget-input"><span aria-hidden="true">₹</span><input aria-label={`${c} monthly budget`} type="number" inputMode="decimal" min="0" placeholder="No limit" key={limits[c]} defaultValue={limits[c] || ""} onBlur={e => {
+              const amount = Number(e.target.value);
+              if (amount !== (limits[c] || 0)) mutate({ ...data, budgets: [...data.budgets.filter(b => b.category !== c), ...(amount ? [{ category: c, amount }] : [])] }, "/budgets", "PUT", { category: c, amount });
+            }} /></span>
+          </label>)}</div>
+        </section>}
+        {planView === "Goals" && <section className="card plan-card">
+          <div className="plan-section-heading"><div><h2>Savings goals</h2><p>Build progress with contributions you log.</p></div>
+            <button type="button" className="primary" onClick={() => setGoalDraft({ id: crypto.randomUUID(), isNew: true, name: "", target_amount: 0, target_date: "" })}>New goal</button></div>
+          <div className="plan-list">{data.goals.map(goal => {
+            const target = Number(goal.target_amount), savedAmount = Number(goal.saved_amount);
+            const remaining = Math.max(0, target - savedAmount);
+            const daysLeft = goal.target_date ? daysUntil(goal.target_date) : null;
+            const monthlyAmount = daysLeft !== null && daysLeft >= 0 ? remaining / Math.max(1, daysLeft / 30.44) : 0;
+            const progress = Math.min(100, savedAmount / target * 100);
+            return <article className="goal-item" key={goal.id}>
+              <div className="plan-item-heading"><div><h3>{goal.name}</h3><small>{inr(savedAmount)} saved of {inr(target)}</small></div>
+                <strong>{Math.round(progress)}%</strong></div>
+              <div className="track goal-track"><i style={{ width: `${progress}%` }} /></div>
+              <p className="goal-note">{savedAmount >= target ? "Goal reached — nice work!" : goal.target_date ? daysLeft !== null && daysLeft < 0 ? `Target date passed · ${inr(remaining)} to go` : `Save about ${inr(monthlyAmount)} per month to stay on track · ${displayDate(goal.target_date)}` : `${inr(remaining)} left · no target date set`}</p>
+              <div className="plan-actions">
+                <button type="button" className="primary" onClick={() => { setContributionGoal(goal); setContributionId(crypto.randomUUID()); }}>Add contribution</button>
+                <button type="button" onClick={() => setGoalDraft({ id: goal.id, name: goal.name, target_amount: target, target_date: goal.target_date || "" })}>Edit</button>
+                <button type="button" className="quiet-danger" onClick={async () => { if (window.confirm(`Delete “${goal.name}” and its contribution history?`)) await saveResource(`/goals/${goal.id}`, "DELETE"); }}>Delete</button>
+              </div>
+            </article>;
+          })}{!data.goals.length && <div className="empty-plan"><p>No savings goals yet.</p><small>Create a goal and track each contribution as you save.</small></div>}</div>
+        </section>}
+        {planView === "Bills" && <section className="card plan-card">
+          <div className="plan-section-heading"><div><h2>Recurring bills</h2><p>Upcoming payments, without automatic charges.</p></div>
+            <button type="button" className="primary" onClick={() => setBillDraft({ id: crypto.randomUUID(), isNew: true, name: "", amount: 0, category: "Bills", method: "UPI", frequency: "monthly", next_due: today() })}>Add bill</button></div>
+          <div className="plan-list">{data.bills.map(bill => {
+            const dueIn = daysUntil(bill.next_due);
+            const dueLabel = dueIn < 0 ? `Overdue by ${Math.abs(dueIn)} days` : dueIn === 0 ? "Due today" : `Due in ${dueIn} days`;
+            return <article className="bill-item" key={bill.id}>
+              <div className="plan-item-heading"><div><h3>{bill.name}</h3><small>{bill.category} · {bill.frequency} · {bill.method}</small></div><strong>{inr(Number(bill.amount))}</strong></div>
+              <p className={dueIn <= 0 ? "bill-due overdue" : "bill-due"}>{dueLabel} · {displayDate(bill.next_due)}</p>
+              <div className="plan-actions">
+                <button type="button" className="primary" onClick={() => setPayBill(bill)}>Mark paid</button>
+                <button type="button" onClick={() => setBillDraft({ id: bill.id, name: bill.name, amount: Number(bill.amount), category: bill.category, method: bill.method, frequency: bill.frequency, next_due: bill.next_due })}>Edit</button>
+                <button type="button" className="quiet-danger" onClick={async () => { if (window.confirm(`Delete “${bill.name}”? Existing transactions will remain.`)) await saveResource(`/bills/${bill.id}`, "DELETE"); }}>Delete</button>
+              </div>
+            </article>;
+          })}{!data.bills.length && <div className="empty-plan"><p>No recurring bills yet.</p><small>Add rent, utilities, subscriptions, or other repeating payments.</small></div>}</div>
+        </section>}
+      </>}
     </main>
     <nav aria-label="Main navigation">
       {(["Home", "History"] as const).map(t => <button type="button" key={t} className={tab === t ? "on" : ""} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
@@ -148,7 +247,7 @@ export default function App() {
         <span className="add-tab-icon"><TabIcon name="Add" /></span><span className="nav-label">Add</span>
       </button>
       {(["Analyze", "Budgets"] as const).map(t => <button type="button" key={t} className={tab === t ? "on" : ""} aria-current={tab === t ? "page" : undefined} onClick={() => setTab(t)}>
-        <TabIcon name={t} /><span className="nav-label">{t}</span>
+        <TabIcon name={t} /><span className="nav-label">{t === "Budgets" ? "Plan" : t}</span>
       </button>)}
     </nav>
     {edit && <div className="shade" onClick={() => setEdit(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={e => {
@@ -164,6 +263,69 @@ export default function App() {
       <input type="date" required value={edit.date} onChange={e => setEdit({ ...edit, date: e.target.value })} />
       <button className="primary">Save entry</button>
       {data.tx.some(t => t.id === edit.id) && <button type="button" style={{ color: "var(--bad)" }} onClick={() => { mutate({ ...data, tx: data.tx.filter(t => t.id !== edit.id) }, `/tx/${edit.id}`, "DELETE"); setEdit(null); }}>Delete entry</button>}
+    </form></div>}
+    {goalDraft && <div className="shade" onClick={() => setGoalDraft(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={async e => {
+      e.preventDefault();
+      const fields = new FormData(e.currentTarget);
+      const body = {
+        name: String(fields.get("name") || "").trim(),
+        target_amount: Number(fields.get("target_amount")),
+        target_date: String(fields.get("target_date") || "") || null,
+        ...(goalDraft.isNew ? { id: goalDraft.id } : {}),
+      };
+      if (await saveResource(goalDraft.isNew ? "/goals" : `/goals/${goalDraft.id}`, goalDraft.isNew ? "POST" : "PUT", body)) setGoalDraft(null);
+    }}>
+      <div><h2>{goalDraft.id ? "Edit savings goal" : "New savings goal"}</h2><p className="form-hint">Choose a target that feels achievable. Add contributions as you save.</p></div>
+      <label className="form-field">Goal name<input name="name" required maxLength={80} placeholder="Emergency fund" defaultValue={goalDraft.name} /></label>
+      <label className="form-field">Target amount<input name="target_amount" required type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="₹" defaultValue={goalDraft.target_amount || ""} /></label>
+      <label className="form-field">Target date <small>Optional</small><input name="target_date" type="date" defaultValue={goalDraft.target_date} /></label>
+      <div className="form-actions"><button type="button" onClick={() => setGoalDraft(null)}>Cancel</button><button className="primary">{goalDraft.id ? "Save changes" : "Create goal"}</button></div>
+    </form></div>}
+    {contributionGoal && <div className="shade" onClick={() => setContributionGoal(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={async e => {
+      e.preventDefault();
+      const fields = new FormData(e.currentTarget);
+      if (await saveResource(`/goals/${contributionGoal.id}/contributions`, "POST", { id: contributionId, amount: Number(fields.get("amount")), date: fields.get("date") })) setContributionGoal(null);
+    }}>
+      <div><h2>Add to {contributionGoal.name}</h2><p className="form-hint">This contribution will update your goal progress.</p></div>
+      <label className="form-field">Amount<input name="amount" autoFocus required type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="₹" /></label>
+      <label className="form-field">Contribution date<input name="date" required type="date" max={today()} defaultValue={today()} /></label>
+      <div className="form-actions"><button type="button" onClick={() => setContributionGoal(null)}>Cancel</button><button className="primary">Save contribution</button></div>
+    </form></div>}
+    {billDraft && <div className="shade" onClick={() => setBillDraft(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={async e => {
+      e.preventDefault();
+      const fields = new FormData(e.currentTarget);
+      const body = {
+        name: String(fields.get("name") || "").trim(),
+        amount: Number(fields.get("amount")),
+        category: String(fields.get("category") || "Bills"),
+        method: String(fields.get("method") || "UPI"),
+        frequency: String(fields.get("frequency") || "monthly"),
+        next_due: String(fields.get("next_due") || ""),
+        ...(billDraft.isNew ? { id: billDraft.id } : {}),
+      };
+      if (await saveResource(billDraft.isNew ? "/bills" : `/bills/${billDraft.id}`, billDraft.isNew ? "POST" : "PUT", body)) setBillDraft(null);
+    }}>
+      <div><h2>{billDraft.id ? "Edit recurring bill" : "Add recurring bill"}</h2><p className="form-hint">Ledger will remind you in the app; it will never charge automatically.</p></div>
+      <label className="form-field">Bill name<input name="name" required maxLength={80} placeholder="Internet" defaultValue={billDraft.name} /></label>
+      <label className="form-field">Amount<input name="amount" required type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="₹" defaultValue={billDraft.amount || ""} /></label>
+      <div className="form-grid">
+        <label className="form-field">Category<select name="category" defaultValue={billDraft.category}>{CATS.map(c => <option key={c}>{c}</option>)}</select></label>
+        <label className="form-field">Payment method<select name="method" defaultValue={billDraft.method}>{["UPI", "Card", "Cash", "Bank"].map(c => <option key={c}>{c}</option>)}</select></label>
+      </div>
+      <div className="form-grid">
+        <label className="form-field">Repeats<select name="frequency" defaultValue={billDraft.frequency}><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>
+        <label className="form-field">Next due<input name="next_due" required type="date" defaultValue={billDraft.next_due} /></label>
+      </div>
+      <div className="form-actions"><button type="button" onClick={() => setBillDraft(null)}>Cancel</button><button className="primary">{billDraft.id ? "Save changes" : "Add bill"}</button></div>
+    </form></div>}
+    {payBill && <div className="shade" onClick={() => setPayBill(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={async e => {
+      e.preventDefault();
+      const fields = new FormData(e.currentTarget);
+      if (await saveResource(`/bills/${payBill.id}/pay`, "POST", { due_date: payBill.next_due, paid_date: fields.get("paid_date") })) setPayBill(null);
+    }}>
+      <div><h2>Confirm {payBill.name} payment</h2><p className="form-hint">This records a {inr(Number(payBill.amount))} expense and advances the next due date.</p></div>
+      <label className="form-field">Paid on<input name="paid_date" required type="date" max={today()} defaultValue={today()} /></label>
+      <div className="form-actions"><button type="button" onClick={() => setPayBill(null)}>Cancel</button><button className="primary">Confirm payment</button></div>
     </form></div>}
   </>;
 }

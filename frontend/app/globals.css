@@ -34,7 +34,44 @@ nav button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .budget-input input::-webkit-inner-spin-button,.budget-input input::-webkit-outer-spin-button{margin:0;appearance:none}
 .budget-input input:focus-visible{outline:0}
 .budget-input:focus-within{border-color:var(--acc);box-shadow:0 0 0 2px rgba(124,140,255,.16)}
+.recap-heading,.section-heading,.plan-section-heading,.plan-item-heading,.pace-label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.recap-heading h2,.section-heading h2,.plan-section-heading h2{margin-bottom:3px}
+.recap-heading strong{font-size:23px;letter-spacing:-.03em}
+.recap-card p{margin:12px 0 8px;line-height:1.45}
+.pace-card{display:grid;gap:10px}
+.pace-item{padding-top:10px;border-top:1px solid var(--line)}
+.pace-label{font-size:14px}
+.pace-track{margin:7px 0 5px}
+.plan-segments{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--line);border-radius:16px;background:rgba(255,255,255,.04)}
+.plan-segments button{min-height:42px;padding:8px 4px;border:0;border-radius:12px;background:transparent;color:var(--mut);font-size:14px}
+.plan-segments button.selected{background:var(--acc);color:#0b0d17;font-weight:600}
+.plan-card{display:grid;gap:16px}
+.plan-section-heading{align-items:flex-start}
+.plan-section-heading p,.form-hint{color:var(--mut);font-size:13px;line-height:1.45}
+.plan-section-heading>button{flex:none;padding:9px 12px}
+.plan-list{display:grid;gap:10px}
+.goal-item,.bill-item{padding:14px;border:1px solid var(--line);border-radius:17px;background:rgba(255,255,255,.025)}
+.plan-item-heading{align-items:flex-start}
+.plan-item-heading h3{margin-bottom:4px;font-size:15px}
+.plan-item-heading strong{font-size:16px;white-space:nowrap}
+.goal-track{height:7px;margin:12px 0 8px}
+.goal-track i{background:var(--good)}
+.goal-note,.bill-due{margin-top:8px;color:var(--mut);font-size:12px;line-height:1.4}
+.bill-due.overdue{color:var(--bad)}
+.plan-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.plan-actions button{padding:8px 11px;font-size:13px}
+.quiet-danger{color:var(--bad)}
+.empty-plan{padding:16px 4px;text-align:center}
+.empty-plan p{margin-bottom:5px}
+.form-hint{margin-top:4px}
+.form-field{display:grid;gap:6px;color:#f3f4fb;font-size:13px}
+.form-field>small{font-size:12px}
+.form-field input,.form-field select{width:100%;min-height:44px}
+.form-grid{display:grid;gap:10px}
+.form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.form-actions button{min-height:44px}
 .shade{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;justify-content:center;z-index:4}
 .sheet{width:min(100%,480px);display:grid;gap:10px;padding:20px 16px calc(20px + env(safe-area-inset-bottom));border-radius:28px 28px 0 0;background:#171a2bee;border:1px solid var(--line);animation:up .28s cubic-bezier(.2,.8,.2,1);max-height:92dvh;overflow:auto}
 @media(min-width:700px){.shade{align-items:center}.sheet{border-radius:28px}}
+@media(min-width:480px){.form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
