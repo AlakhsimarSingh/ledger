@@ -26,9 +26,13 @@ const Tx = z.object({
   date: z.string().regex(/^\d{4}-\d\d-\d\d$/), method: z.string(),
 });
 const DateOnly = z.string().regex(/^\d{4}-\d\d-\d\d$/);
+const PaydayOverride = z.object({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  payday: DateOnly,
+});
 const GoalFields = z.object({
   name: z.string().trim().min(1).max(80), target_amount: z.number().positive(),
-  target_date: DateOnly.nullable(),
+  target_date: DateOnly.nullable(), starting_amount: z.number().min(0).default(0),
 });
 const Goal = GoalFields.extend({ id: z.string().uuid().optional() });
 const Contribution = z.object({ id: z.string().uuid().optional(), amount: z.number().positive(), date: DateOnly });
@@ -46,7 +50,7 @@ app.get("/data", h(async (_q, res) => {
     tx.push(...page);
     if (page.length < 1000) break;
   }
-  const goals = ok(await db.from("savings_goals").select("id,name,target_amount,target_date").order("created_at"))!;
+  const goals = ok(await db.from("savings_goals").select("id,name,target_amount,target_date,starting_amount").order("created_at"))!;
   const contributions: any[] = [];
   for (let from = 0; ; from += 1000) {
     const page = ok(await db.from("goal_contributions").select("id,goal_id,amount,date").order("date", { ascending: false }).order("id").range(from, from + 999))!;
@@ -56,11 +60,18 @@ app.get("/data", h(async (_q, res) => {
   const saved = new Map<string, number>();
   for (const contribution of contributions) saved.set(contribution.goal_id, (saved.get(contribution.goal_id) || 0) + Number(contribution.amount));
   const bills = ok(await db.from("recurring_bills").select("id,name,amount,category,method,frequency,next_due").eq("active", true).order("next_due"))!;
+  const paydayRows = ok(await db.from("payroll_payday_overrides").select("pay_month,payday"))!;
   res.json({
     tx,
     budgets: ok(await db.from("budgets").select("*")),
-    goals: goals.map((goal: any) => ({ ...goal, target_amount: Number(goal.target_amount), saved_amount: saved.get(goal.id) || 0 })),
+    goals: goals.map((goal: any) => ({
+      ...goal,
+      target_amount: Number(goal.target_amount),
+      starting_amount: Number(goal.starting_amount),
+      saved_amount: Number(goal.starting_amount) + (saved.get(goal.id) || 0),
+    })),
     bills: bills.map((bill: any) => ({ ...bill, amount: Number(bill.amount) })),
+    paydayOverrides: Object.fromEntries(paydayRows.map((row: { pay_month: string; payday: string }) => [row.pay_month.slice(0, 7), row.payday])),
   });
 }));
 app.put("/tx", h(async (q, res) => { ok(await db.from("tx").upsert(Tx.parse(q.body))); res.json({ ok: true }); }));
@@ -84,6 +95,17 @@ app.delete("/goals/:id", h(async (q, res) => {
 }));
 app.post("/goals/:id/contributions", h(async (q, res) => {
   ok(await db.from("goal_contributions").upsert({ goal_id: q.params.id, ...Contribution.parse(q.body) }).select("id").single());
+  res.json({ ok: true });
+}));
+app.put("/paydays", h(async (q, res) => {
+  const { month, payday } = PaydayOverride.parse(q.body);
+  if (payday.slice(0, 7) !== month) throw new Error("Payday must fall within the selected month");
+  ok(await db.from("payroll_payday_overrides").upsert({ pay_month: `${month}-01`, payday }).select("pay_month").single());
+  res.json({ ok: true });
+}));
+app.delete("/paydays/:month", h(async (q, res) => {
+  const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).parse(q.params.month);
+  ok(await db.from("payroll_payday_overrides").delete().eq("pay_month", `${month}-01`));
   res.json({ ok: true });
 }));
 app.post("/bills", h(async (q, res) => {

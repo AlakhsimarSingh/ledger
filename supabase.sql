@@ -6,14 +6,21 @@ create table if not exists savings_goals(
   name text not null check(length(trim(name)) between 1 and 80),
   target_amount numeric(12,2) not null check(target_amount>0),
   target_date date,
+  starting_amount numeric(12,2) not null default 0 check(starting_amount>=0),
   created_at timestamptz not null default now()
 );
+alter table savings_goals add column if not exists starting_amount numeric(12,2) not null default 0 check(starting_amount>=0);
 create table if not exists goal_contributions(
   id uuid primary key default gen_random_uuid(),
   goal_id uuid not null references savings_goals(id) on delete cascade,
   amount numeric(12,2) not null check(amount>0),
   date date not null,
   created_at timestamptz not null default now()
+);
+create table if not exists payroll_payday_overrides(
+  pay_month date primary key check(extract(day from pay_month)=1),
+  payday date not null,
+  check(payday >= date_trunc('month',pay_month)::date and payday < (date_trunc('month',pay_month) + interval '1 month')::date)
 );
 create table if not exists recurring_bills(
   id uuid primary key default gen_random_uuid(),
@@ -40,6 +47,7 @@ alter table tx enable row level security;
 alter table budgets enable row level security;
 alter table savings_goals enable row level security;
 alter table goal_contributions enable row level security;
+alter table payroll_payday_overrides enable row level security;
 alter table recurring_bills enable row level security;
 alter table recurring_bill_payments enable row level security;
 

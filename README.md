@@ -11,6 +11,6 @@
 7. Install: Android Chrome > menu > Install app. iPhone Safari > Share > Add to Home Screen.
    PC Chrome > install icon in the address bar.
 
-Home includes a rolling 7-day recap and budget pacing. Plan contains budgets, savings goals with logged contributions, and recurring bills. Marking a bill paid records an expense and advances its next due date; no payments are automatic.
+Home, History's month view, budget pacing, and the six-cycle trend use payroll periods: the selected salary month's last weekday (Mon–Fri) through the day before the next month's payday. Correct holiday-shifted paydays with the Payday field; overrides sync across devices. Analyze's custom date range remains unchanged. Home also includes a rolling 7-day recap. Plan contains budgets, savings goals with logged contributions, and recurring bills. The Goals section includes a starter that estimates a first emergency-fund milestone from essential monthly expenses and a chosen monthly saving amount. Marking a bill paid records an expense and advances its next due date; no payments are automatic.
 
 Never put the Supabase service key in the frontend.

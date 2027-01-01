@@ -1,11 +1,11 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Tx = { id: string; type: "expense" | "income"; amount: number; category: string; description: string; date: string; method: string };
-type Goal = { id: string; name: string; target_amount: number; target_date: string | null; saved_amount: number };
+type Goal = { id: string; name: string; target_amount: number; target_date: string | null; starting_amount: number; saved_amount: number };
 type Bill = { id: string; name: string; amount: number; category: string; method: string; frequency: "weekly" | "monthly" | "yearly"; next_due: string };
-type Data = { tx: Tx[]; budgets: { category: string; amount: number }[]; goals: Goal[]; bills: Bill[] };
-type GoalDraft = { id?: string; isNew?: boolean; name: string; target_amount: number; target_date: string };
+type Data = { tx: Tx[]; budgets: { category: string; amount: number }[]; goals: Goal[]; bills: Bill[]; paydayOverrides: Record<string, string> };
+type GoalDraft = { id?: string; isNew?: boolean; name: string; target_amount: number; target_date: string; starting_amount: number };
 type BillDraft = { id?: string; isNew?: boolean; name: string; amount: number; category: string; method: string; frequency: Bill["frequency"]; next_due: string };
 const API = process.env.NEXT_PUBLIC_API_URL;
 const CATS = ["Food", "Groceries", "Transport", "Rent", "Bills", "Shopping", "Health", "Fun", "Travel", "Investment", "Salary", "Freelance", "Other"];
@@ -13,6 +13,42 @@ const COLORS = ["#7c8cff", "#4fd6a8", "#ff7a90", "#ffc466", "#66d0ff", "#c58bff"
 const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 const today = () => new Date().toLocaleDateString("en-CA");
 const dateOffset = (days: number) => { const date = new Date(); date.setDate(date.getDate() + days); return date.toLocaleDateString("en-CA"); };
+const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}`;
+const shiftMonth = (month: string, offset: number) => {
+  const [year, value] = month.split("-").map(Number);
+  const shifted = new Date(Date.UTC(year, value - 1 + offset, 1));
+  return monthKey(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1);
+};
+const lastWeekdayOfMonth = (month: string) => {
+  const [year, value] = month.split("-").map(Number);
+  const date = new Date(Date.UTC(year, value, 0));
+  while (date.getUTCDay() === 0 || date.getUTCDay() === 6) date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+};
+const lastDateOfMonth = (month: string) => {
+  const [year, value] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, value, 0)).toISOString().slice(0, 10);
+};
+const paydayFor = (month: string, overrides: Record<string, string>) => overrides[month] || lastWeekdayOfMonth(month);
+const activePayrollMonth = (overrides: Record<string, string>) => {
+  const now = new Date();
+  const current = monthKey(now.getFullYear(), now.getMonth() + 1);
+  return today() < paydayFor(current, overrides) ? shiftMonth(current, -1) : current;
+};
+const daysBetween = (start: string, end: string) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000);
+const addDateDays = (date: string, days: number) => {
+  const value = new Date(`${date}T00:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+};
+const dateAfterMonths = (months: number) => {
+  const date = new Date();
+  const day = date.getDate();
+  date.setDate(1);
+  date.setMonth(date.getMonth() + months);
+  date.setDate(Math.min(day, new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()));
+  return date.toLocaleDateString("en-CA");
+};
 const daysUntil = (date: string) => Math.round((Date.parse(`${date}T00:00:00`) - Date.parse(`${today()}T00:00:00`)) / 86400000);
 const displayDate = (date: string) => new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 const sum = (a: Tx[]) => a.reduce((s, t) => s + Number(t.amount), 0);
@@ -52,12 +88,15 @@ function TabIcon({ name }: { name: "Home" | "History" | "Add" | "Analyze" | "Bud
 
 export default function App() {
   const [key, setKey] = useState("");
-  const [data, setData] = useState<Data>({ tx: [], budgets: [], goals: [], bills: [] });
+  const [data, setData] = useState<Data>({ tx: [], budgets: [], goals: [], bills: [], paydayOverrides: {} });
   const [tab, setTab] = useState("Home");
   const [planView, setPlanView] = useState<"Budgets" | "Goals" | "Bills">("Budgets");
-  const [month, setMonth] = useState("");
+  const [month, setMonth] = useState(() => activePayrollMonth({}));
+  const monthTouched = useRef(false);
   const [edit, setEdit] = useState<Tx | null>(null);
   const [goalDraft, setGoalDraft] = useState<GoalDraft | null>(null);
+  const [goalStarter, setGoalStarter] = useState(false);
+  const [starterValues, setStarterValues] = useState({ essentials: "", alreadySaved: "", monthlySaving: "" });
   const [contributionGoal, setContributionGoal] = useState<Goal | null>(null);
   const [contributionId, setContributionId] = useState("");
   const [billDraft, setBillDraft] = useState<BillDraft | null>(null);
@@ -74,16 +113,21 @@ export default function App() {
   const load = async (k = key) => {
     try {
       const d = await call("/data", "GET", undefined, k);
-      const loaded = { ...d, goals: d.goals || [], bills: d.bills || [] };
+      const loaded = { ...d, goals: d.goals || [], bills: d.bills || [], paydayOverrides: d.paydayOverrides || {} };
       setData(loaded); localStorage.setItem("data", JSON.stringify(loaded)); setMsg("");
+      if (!monthTouched.current) setMonth(activePayrollMonth(loaded.paydayOverrides));
       return true;
     } catch (e: any) { setMsg(`Couldn’t sync: ${e.message}`); if (e.message === "Wrong key") setKey(""); return false; }
   };
   useEffect(() => {
-    setMonth(today().slice(0, 7));
     const k = localStorage.getItem("key") || "";
     const c = localStorage.getItem("data");
-    if (c) setData({ goals: [], bills: [], ...JSON.parse(c) }); // show cached data instantly
+    if (c) {
+      const cached = JSON.parse(c);
+      const cachedData = { goals: [], bills: [], paydayOverrides: {}, ...cached };
+      setData(cachedData); // show cached data instantly
+      setMonth(activePayrollMonth(cachedData.paydayOverrides));
+    }
     if (k) { setKey(k); load(k); }
   }, []);
   const saveResource = async (path: string, method: string, body?: unknown) => {
@@ -105,12 +149,14 @@ export default function App() {
   if (!key) return <main><form className="card sheet" onSubmit={e => { e.preventDefault(); const k = new FormData(e.currentTarget).get("k") as string; localStorage.setItem("key", k); setKey(k); load(k); }}>
     <h2>Unlock Ledger</h2><input name="k" type="password" placeholder="Your app key" required /><button className="primary">Unlock</button><small>{msg}</small></form></main>;
 
-  const inMonth = data.tx.filter(t => t.date.startsWith(month));
-  const spent = inMonth.filter(t => t.type === "expense");
-  const out = sum(spent), inc = sum(inMonth) - out;
-  const [y, m] = month.split("-").map(Number);
-  const days = new Date(y, m, 0).getDate();
-  const elapsed = month === today().slice(0, 7) ? new Date().getDate() : days;
+  const periodStart = paydayFor(month, data.paydayOverrides);
+  const periodEnd = paydayFor(shiftMonth(month, 1), data.paydayOverrides);
+  const periodEndDate = addDateDays(periodEnd, -1);
+  const inPeriod = data.tx.filter(t => t.date >= periodStart && t.date < periodEnd);
+  const spent = inPeriod.filter(t => t.type === "expense");
+  const out = sum(spent), inc = sum(inPeriod) - out;
+  const days = daysBetween(periodStart, periodEnd);
+  const elapsed = Math.max(0, Math.min(days, daysBetween(periodStart, today()) + 1));
   const cats = group(spent, t => t.category).sort((a, b) => b.total - a.total);
   let acc = 0;
   const categoryColors = Object.fromEntries(cats.map((c, i) => [c.k, COLORS[i % COLORS.length]]));
@@ -120,6 +166,12 @@ export default function App() {
     return `${categoryColors[c.k]} ${start}deg ${acc / out * 360}deg`;
   }).join();
   const limits = Object.fromEntries(data.budgets.map(b => [b.category, Number(b.amount)]));
+  const starterTarget = Number(starterValues.essentials) || 0;
+  const starterSaved = Number(starterValues.alreadySaved) || 0;
+  const starterMonthly = Number(starterValues.monthlySaving) || 0;
+  const starterRemaining = Math.max(0, starterTarget - starterSaved);
+  const starterMonths = starterRemaining > 0 && starterMonthly > 0 ? Math.ceil(starterRemaining / starterMonthly) : 0;
+  const starterTargetDate = starterMonths ? dateAfterMonths(starterMonths) : null;
   const weeklyStart = dateOffset(-6), previousStart = dateOffset(-13), previousEnd = dateOffset(-7);
   const thisWeekTx = data.tx.filter(t => t.type === "expense" && t.date >= weeklyStart && t.date <= today());
   const previousWeekTx = data.tx.filter(t => t.type === "expense" && t.date >= previousStart && t.date <= previousEnd);
@@ -130,11 +182,17 @@ export default function App() {
     const projected = categorySpend / Math.max(1, elapsed) * days;
     return { category: b.category, limit: Number(b.amount), spent: categorySpend, projected };
   }).sort((a, b) => b.spent / b.limit - a.spent / a.limit);
-  const trend = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(y, m - 6 + i, 1)).toISOString().slice(0, 7))
-    .map(k => ({ k, total: sum(data.tx.filter(t => t.type === "expense" && t.date.startsWith(k))), n: data.tx.filter(t => t.type === "expense" && t.date.startsWith(k)).length }));
-  const found = data.tx.filter(t => (q ? true : t.date.startsWith(month)) && `${t.description} ${t.category} ${t.method} ${t.amount}`.toLowerCase().includes(q.toLowerCase()));
+  const trend = Array.from({ length: 6 }, (_, i) => shiftMonth(month, i - 5))
+    .map(k => {
+      const start = paydayFor(k, data.paydayOverrides), end = paydayFor(shiftMonth(k, 1), data.paydayOverrides);
+      const entries = data.tx.filter(t => t.type === "expense" && t.date >= start && t.date < end);
+      return { k, total: sum(entries), n: entries.length };
+    });
+  const found = data.tx.filter(t => (q ? true : t.date >= periodStart && t.date < periodEnd) && `${t.description} ${t.category} ${t.method} ${t.amount}`.toLowerCase().includes(q.toLowerCase()));
   const picked = data.tx.filter(t => (!f.from || t.date >= f.from) && (!f.to || t.date <= f.to) && (!f.type || t.type === f.type) && (!f.cat || t.category === f.cat));
   const rows = group(picked, GROUPS[f.by]).sort((a, b) => f.by === "Month" || f.by === "Day" ? a.k.localeCompare(b.k) : b.total - a.total);
+  const showPayrollControls = tab === "Home" || tab === "History" || (tab === "Budgets" && planView === "Budgets");
+  const lastDateOfSelectedMonth = lastDateOfMonth(month);
   const csv = () => {
     const cols = ["date", "type", "amount", "category", "description", "method"] as const;
     const text = [cols.join(), ...picked.map(t => cols.map(c => `"${String(t[c]).replace(/"/g, '""')}"`).join())].join("\n");
@@ -146,7 +204,24 @@ export default function App() {
 
   return <>
     <main key={tab}>
-      <div className="row"><h2>{tab === "Budgets" ? "Plan" : tab}</h2>{tab !== "Budgets" && <input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)} />}</div>
+      <div className="page-heading">
+        <h2>{tab === "Budgets" ? "Plan" : tab}</h2>
+        {showPayrollControls && <div className="payroll-period-control">
+          <div className="payroll-period-fields">
+            <label className="form-field">Salary month<input type="month" value={month} onChange={e => {
+              if (e.target.value) { monthTouched.current = true; setMonth(e.target.value); }
+            }} /></label>
+            <label className="form-field">Payday<input type="date" aria-label="Actual payday for selected salary month" min={`${month}-01`} max={lastDateOfSelectedMonth} value={periodStart} onChange={e => {
+              if (e.target.value) {
+                monthTouched.current = true;
+                void saveResource("/paydays", "PUT", { month, payday: e.target.value });
+              }
+            }} /></label>
+          </div>
+          <small className="payroll-range">Cycle: {displayDate(periodStart)} – {displayDate(periodEndDate)}{data.paydayOverrides[month] ? " · payday adjusted" : ""}</small>
+          {data.paydayOverrides[month] && <button type="button" className="reset-payday" onClick={() => { void saveResource(`/paydays/${month}`, "DELETE"); }}>Use last weekday</button>}
+        </div>}
+      </div>
       {msg && <div className="card" role="alert">{msg}</div>}
       {tab === "Home" && <>
         <section className="card recap-card">
@@ -169,13 +244,14 @@ export default function App() {
             </div>;
           }) : <small>Set a category limit in Plan to see your spending pace.</small>}
         </section>
-        <div><small>Spent this month</small><h1>{inr(out)}</h1><small>Income {inr(inc)}. Net {inr(inc - out)}. Savings rate {inc ? Math.round((inc - out) / inc * 100) : 0}%.</small></div>
+        <div><small>Spent this pay cycle</small><h1>{inr(out)}</h1><small>Income {inr(inc)}. Net {inr(inc - out)}. Savings rate {inc ? Math.round((inc - out) / inc * 100) : 0}%.</small></div>
         <div className="cols">
           <div className="card"><h2>Where it went</h2>{out > 0 && <div className="donut" style={{ background: `conic-gradient(${donut})` }} />}<Bars rows={cats} limits={limits} colors={categoryColors} /></div>
           <div className="card"><h2>Daily spending</h2><div className="bars">{Array.from({ length: days }, (_, i) => {
-            const v = sum(spent.filter(t => Number(t.date.slice(8)) === i + 1));
-            return <i key={i} title={`Day ${i + 1}: ${inr(v)}`} style={{ height: `${v / Math.max(1, ...group(spent, t => t.date).map(d => d.total)) * 100}%` }} />;
-          })}</div><p><small>Average {inr(out / elapsed)} a day. On pace for {inr(out / elapsed * days)}.</small></p></div>
+            const date = addDateDays(periodStart, i);
+            const v = sum(spent.filter(t => t.date === date));
+            return <i key={date} title={`${displayDate(date)}: ${inr(v)}`} style={{ height: `${v / Math.max(1, ...group(spent, t => t.date).map(d => d.total)) * 100}%` }} />;
+          })}</div><p><small>Average {inr(out / Math.max(1, elapsed))} a day. On pace for {inr(out / Math.max(1, elapsed) * days)}.</small></p></div>
           <div className="card"><h2>Six-month trend</h2><Bars rows={trend} /></div>
         </div></>}
       {tab === "History" && <div className="card"><input style={{ width: "100%" }} placeholder="Search all entries" value={q} onChange={e => setQ(e.target.value)} />
@@ -205,7 +281,11 @@ export default function App() {
         </section>}
         {planView === "Goals" && <section className="card plan-card">
           <div className="plan-section-heading"><div><h2>Savings goals</h2><p>Build progress with contributions you log.</p></div>
-            <button type="button" className="primary" onClick={() => setGoalDraft({ id: crypto.randomUUID(), isNew: true, name: "", target_amount: 0, target_date: "" })}>New goal</button></div>
+            <div className="goal-header-actions">
+              <button type="button" onClick={() => { setStarterValues({ essentials: "", alreadySaved: "", monthlySaving: "" }); setGoalStarter(true); }}>Help me choose</button>
+              <button type="button" className="primary" onClick={() => setGoalDraft({ id: crypto.randomUUID(), isNew: true, name: "", target_amount: 0, target_date: "", starting_amount: 0 })}>New goal</button>
+            </div>
+          </div>
           <div className="plan-list">{data.goals.map(goal => {
             const target = Number(goal.target_amount), savedAmount = Number(goal.saved_amount);
             const remaining = Math.max(0, target - savedAmount);
@@ -219,7 +299,7 @@ export default function App() {
               <p className="goal-note">{savedAmount >= target ? "Goal reached — nice work!" : goal.target_date ? daysLeft !== null && daysLeft < 0 ? `Target date passed · ${inr(remaining)} to go` : `Save about ${inr(monthlyAmount)} per month to stay on track · ${displayDate(goal.target_date)}` : `${inr(remaining)} left · no target date set`}</p>
               <div className="plan-actions">
                 <button type="button" className="primary" onClick={() => { setContributionGoal(goal); setContributionId(crypto.randomUUID()); }}>Add contribution</button>
-                <button type="button" onClick={() => setGoalDraft({ id: goal.id, name: goal.name, target_amount: target, target_date: goal.target_date || "" })}>Edit</button>
+                <button type="button" onClick={() => setGoalDraft({ id: goal.id, name: goal.name, target_amount: target, target_date: goal.target_date || "", starting_amount: Number(goal.starting_amount) || 0 })}>Edit</button>
                 <button type="button" className="quiet-danger" onClick={async () => { if (window.confirm(`Delete “${goal.name}” and its contribution history?`)) await saveResource(`/goals/${goal.id}`, "DELETE"); }}>Delete</button>
               </div>
             </article>;
@@ -276,6 +356,7 @@ export default function App() {
         name: String(fields.get("name") || "").trim(),
         target_amount: Number(fields.get("target_amount")),
         target_date: String(fields.get("target_date") || "") || null,
+        starting_amount: goalDraft.starting_amount,
         ...(goalDraft.isNew ? { id: goalDraft.id } : {}),
       };
       if (await saveResource(goalDraft.isNew ? "/goals" : `/goals/${goalDraft.id}`, goalDraft.isNew ? "POST" : "PUT", body)) setGoalDraft(null);
@@ -285,6 +366,31 @@ export default function App() {
       <label className="form-field">Target amount<input name="target_amount" required type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="₹" defaultValue={goalDraft.target_amount || ""} /></label>
       <label className="form-field">Target date <small>Optional</small><input name="target_date" type="date" defaultValue={goalDraft.target_date} /></label>
       <div className="form-actions"><button type="button" onClick={() => setGoalDraft(null)}>Cancel</button><button className="primary">{goalDraft.id ? "Save changes" : "Create goal"}</button></div>
+    </form></div>}
+    {goalStarter && <div className="shade" onClick={() => setGoalStarter(false)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={async e => {
+      e.preventDefault();
+      const id = crypto.randomUUID();
+      const body = {
+        id,
+        name: "Emergency fund",
+        target_amount: starterTarget,
+        target_date: starterTargetDate,
+        starting_amount: starterSaved,
+      };
+      if (await saveResource("/goals", "POST", body)) setGoalStarter(false);
+    }}>
+      <div><h2>Build your first savings goal</h2><p className="form-hint">A simple starting point: save one month of essential expenses. Adjust the numbers to fit you.</p></div>
+      <label className="form-field">Essential monthly expenses<input required type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="₹" value={starterValues.essentials} onChange={e => setStarterValues({ ...starterValues, essentials: e.target.value })} /></label>
+      <label className="form-field">Already saved toward this goal<input type="number" inputMode="decimal" min="0" step="0.01" placeholder="₹0" value={starterValues.alreadySaved} onChange={e => setStarterValues({ ...starterValues, alreadySaved: e.target.value })} /></label>
+      <label className="form-field">Comfortable monthly saving<input type="number" inputMode="decimal" min="0" step="0.01" placeholder="₹" value={starterValues.monthlySaving} onChange={e => setStarterValues({ ...starterValues, monthlySaving: e.target.value })} /></label>
+      {starterTarget > 0 && <div className="goal-starter-preview" aria-live="polite">
+        <strong>Suggested first milestone: {inr(starterTarget)}</strong>
+        <p>{starterRemaining === 0 ? "Your amount already set aside meets this milestone." :
+          starterMonths ? `With ${inr(starterMonthly)} per month, you could reach it in about ${starterMonths} ${starterMonths === 1 ? "month" : "months"} (${displayDate(starterTargetDate!)}).` :
+            "Add a monthly saving amount to estimate a target date."}</p>
+        <small>Only the amount you say is already set aside will count as saved progress. You can edit this goal later.</small>
+      </div>}
+      <div className="form-actions"><button type="button" onClick={() => setGoalStarter(false)}>Cancel</button><button className="primary" disabled={starterTarget <= 0}>Create goal</button></div>
     </form></div>}
     {contributionGoal && <div className="shade" onClick={() => setContributionGoal(null)}><form className="sheet" onClick={e => e.stopPropagation()} onSubmit={async e => {
       e.preventDefault();

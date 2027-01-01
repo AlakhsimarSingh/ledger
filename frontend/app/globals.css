@@ -49,6 +49,12 @@ nav button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .plan-section-heading{align-items:flex-start}
 .plan-section-heading p,.form-hint{color:var(--mut);font-size:13px;line-height:1.45}
 .plan-section-heading>button{flex:none;padding:9px 12px}
+.goal-header-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.goal-header-actions button{padding:9px 12px;font-size:13px}
+.goal-starter-preview{display:grid;gap:7px;padding:13px;border:1px solid rgba(124,140,255,.32);border-radius:16px;background:rgba(124,140,255,.08);line-height:1.45}
+.goal-starter-preview p,.goal-starter-preview small{color:var(--mut);font-size:13px}
+.goal-starter-preview small{font-size:11px}
+.form-actions button:disabled{opacity:.45;cursor:not-allowed}
 .plan-list{display:grid;gap:10px}
 .goal-item,.bill-item{padding:14px;border:1px solid var(--line);border-radius:17px;background:rgba(255,255,255,.025)}
 .plan-item-heading{align-items:flex-start}
@@ -70,6 +76,14 @@ nav button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .form-grid{display:grid;gap:10px}
 .form-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
 .form-actions button{min-height:44px}
+.page-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.page-heading>h2{margin-bottom:0}
+.payroll-period-control{display:grid;gap:5px;width:min(100%,360px)}
+.payroll-period-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.payroll-period-fields .form-field{gap:4px;color:var(--mut);font-size:11px}
+.payroll-period-fields input{width:100%;padding:8px 7px;font-size:13px}
+.payroll-range{font-size:11px}
+.reset-payday{justify-self:start;padding:2px 0;border:0;background:transparent;color:var(--acc);font-size:11px}
 .shade{position:fixed;inset:0;background:#0008;display:flex;align-items:flex-end;justify-content:center;z-index:4}
 .sheet{width:min(100%,480px);display:grid;gap:10px;padding:20px 16px calc(20px + env(safe-area-inset-bottom));border-radius:28px 28px 0 0;background:#171a2bee;border:1px solid var(--line);animation:up .28s cubic-bezier(.2,.8,.2,1);max-height:92dvh;overflow:auto}
 @media(min-width:700px){.shade{align-items:center}.sheet{border-radius:28px}}
