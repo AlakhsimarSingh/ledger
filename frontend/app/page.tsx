@@ -27,12 +27,12 @@ const GROUPS: Record<string, (t: Tx) => string> = {
   Method: t => t.method, Description: t => t.description || "(none)",
 };
 
-function Bars({ rows, limits }: { rows: { k: string; total: number; n: number }[]; limits?: Record<string, number> }) {
+function Bars({ rows, limits, colors }: { rows: { k: string; total: number; n: number }[]; limits?: Record<string, number>; colors?: Record<string, string> }) {
   const max = Math.max(1, ...rows.map(r => r.total));
   return <>{rows.map(r => {
     const lim = limits?.[r.k];
     return <div key={r.k}><div className="row"><span>{r.k} <small>({r.n})</small></span><span>{inr(r.total)}{lim ? <small> of {inr(lim)}</small> : null}</span></div>
-      <div className="track"><i style={{ width: `${Math.min(100, r.total / (lim || max) * 100)}%`, background: lim && r.total > lim ? "var(--bad)" : undefined }} /></div></div>;
+      <div className="track"><i style={{ width: `${Math.min(100, r.total / (lim || max) * 100)}%`, background: colors?.[r.k] || (lim && r.total > lim ? "var(--bad)" : undefined) }} /></div></div>;
   })}{!rows.length && <small>Nothing here yet. Tap Add to record an entry.</small>}</>;
 }
 
@@ -113,7 +113,12 @@ export default function App() {
   const elapsed = month === today().slice(0, 7) ? new Date().getDate() : days;
   const cats = group(spent, t => t.category).sort((a, b) => b.total - a.total);
   let acc = 0;
-  const donut = cats.map((c, i) => `${COLORS[i % 8]} ${acc / out * 360}deg ${(acc += c.total) / out * 360}deg`).join();
+  const categoryColors = Object.fromEntries(cats.map((c, i) => [c.k, COLORS[i % COLORS.length]]));
+  const donut = cats.map(c => {
+    const start = acc / out * 360;
+    acc += c.total;
+    return `${categoryColors[c.k]} ${start}deg ${acc / out * 360}deg`;
+  }).join();
   const limits = Object.fromEntries(data.budgets.map(b => [b.category, Number(b.amount)]));
   const weeklyStart = dateOffset(-6), previousStart = dateOffset(-13), previousEnd = dateOffset(-7);
   const thisWeekTx = data.tx.filter(t => t.type === "expense" && t.date >= weeklyStart && t.date <= today());
@@ -166,7 +171,7 @@ export default function App() {
         </section>
         <div><small>Spent this month</small><h1>{inr(out)}</h1><small>Income {inr(inc)}. Net {inr(inc - out)}. Savings rate {inc ? Math.round((inc - out) / inc * 100) : 0}%.</small></div>
         <div className="cols">
-          <div className="card"><h2>Where it went</h2>{out > 0 && <div className="donut" style={{ background: `conic-gradient(${donut})` }} />}<Bars rows={cats} limits={limits} /></div>
+          <div className="card"><h2>Where it went</h2>{out > 0 && <div className="donut" style={{ background: `conic-gradient(${donut})` }} />}<Bars rows={cats} limits={limits} colors={categoryColors} /></div>
           <div className="card"><h2>Daily spending</h2><div className="bars">{Array.from({ length: days }, (_, i) => {
             const v = sum(spent.filter(t => Number(t.date.slice(8)) === i + 1));
             return <i key={i} title={`Day ${i + 1}: ${inr(v)}`} style={{ height: `${v / Math.max(1, ...group(spent, t => t.date).map(d => d.total)) * 100}%` }} />;
